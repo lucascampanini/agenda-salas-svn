@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { friendlyError } from '../lib/errors'
 import type { Booking, Profile, Room, Settings } from '../lib/types'
@@ -16,11 +16,14 @@ interface Props {
   knownBookings: { day: string; items: Booking[] }
   /** Colegas cadastrados para o convite (só para administradores) */
   people?: Profile[]
+  /** Reserva existente: o formulário edita em vez de criar */
+  editing?: Booking
   onClose: () => void
-  onSaved: (message: string, invite: InviteEvent) => void
+  /** invite = null quando não há o que reenviar (ex.: só mudou o assunto) */
+  onSaved: (message: string, invite: InviteEvent | null) => void
 }
 
-export function BookingForm({ rooms, settings, meId, initial, knownBookings, people, onClose, onSaved }: Props) {
+export function BookingForm({ rooms, settings, meId, initial, knownBookings, people, editing, onClose, onSaved }: Props) {
   const open = timeToMinutes(settings.open_time)
   const close = timeToMinutes(settings.close_time)
   const step = settings.slot_minutes
@@ -33,7 +36,26 @@ export function BookingForm({ rooms, settings, meId, initial, knownBookings, peo
   const [endText, setEndText] = useState(minutesToLabel(initial.end))
   const start = parseTime(startText)
   const end = parseTime(endText)
-  const [subject, setSubject] = useState('')
+  const [subject, setSubject] = useState(editing?.subject ?? '')
+  // sala reservada junto com especialista: o horário fica travado (só muda sala e assunto)
+  const [lockTime, setLockTime] = useState(false)
+
+  useEffect(() => {
+    if (!editing) return
+    supabase
+      .from('specialist_bookings')
+      .select('id')
+      .eq('room_booking_id', editing.id)
+      .maybeSingle()
+      .then(({ data }) => setLockTime(!!data))
+  }, [editing])
+
+  const timeUnchanged =
+    !!editing &&
+    start !== null &&
+    end !== null &&
+    zonedToUtc(day, start, tz).getTime() === new Date(editing.starts_at).getTime() &&
+    zonedToUtc(day, end, tz).getTime() === new Date(editing.ends_at).getTime()
   const [picked, setPicked] = useState<string[]>([])
   const [extra, setExtra] = useState('')
   const [busy, setBusy] = useState(false)
@@ -63,6 +85,11 @@ export function BookingForm({ rooms, settings, meId, initial, knownBookings, peo
 
   function validate(): string | null {
     const today = todayYmd(tz)
+    if (timeUnchanged) {
+      // só assunto/sala: vale até para reunião em andamento
+      if (!subject.trim()) return 'Informe o assunto da reunião.'
+      return clashMessage()
+    }
     if (!day) return 'Escolha a data.'
     if (isoWeekday(day) > 5) return 'As reservas só podem ser feitas de segunda a sexta.'
     if (day < today) return 'Não é possível reservar um horário que já passou.'
@@ -75,10 +102,14 @@ export function BookingForm({ rooms, settings, meId, initial, knownBookings, peo
     if (day === today && start <= nowMin) return 'Não é possível reservar um horário que já passou.'
     if (end <= start) return 'O fim precisa ser depois do início.'
     if (!subject.trim()) return 'Informe o assunto da reunião.'
+    return clashMessage()
+  }
 
+  function clashMessage(): string | null {
+    if (start === null || end === null) return null
     if (knownBookings.day === day) {
       const clash = knownBookings.items.find((b) => {
-        if (b.room_id !== roomId) return false
+        if (b.room_id !== roomId || b.id === editing?.id) return false
         const s = utcToZoned(new Date(b.starts_at), tz).minutes
         const e = utcToZoned(new Date(b.ends_at), tz).minutes
         return s < end && start < e
@@ -108,25 +139,46 @@ export function BookingForm({ rooms, settings, meId, initial, knownBookings, peo
       ends_at: zonedToUtc(day, end, tz).toISOString(),
       subject: subject.trim(),
     }
+    const room = rooms.find((r) => r.id === roomId)?.name ?? 'Sala'
+    const guests = [...picked, ...emails.valid]
+
+    if (editing) {
+      const { room_id, starts_at, ends_at, subject: subj } = row
+      const { data, error } = await supabase
+        .from('bookings')
+        .update({ room_id, starts_at, ends_at, subject: subj })
+        .eq('id', editing.id)
+        .select('id')
+      setBusy(false)
+      if (error) return setError(friendlyError(error))
+      // RLS não gera erro: a linha simplesmente não é alterada
+      if (!data?.length) return setError('Não foi possível salvar: só quem reservou pode editar, e só até a reunião terminar.')
+      const moved = !timeUnchanged || roomId !== editing.room_id
+      onSaved(
+        `Reserva atualizada: ${room}, ${minutesToLabel(start)}–${minutesToLabel(end)}.`,
+        moved || guests.length ? roomInvite({ ...row, id: editing.id }, room, guests) : null,
+      )
+      return
+    }
+
     const { data, error } = await supabase.from('bookings').insert(row).select('id').single()
     setBusy(false)
     if (error) return setError(friendlyError(error))
-    const room = rooms.find((r) => r.id === roomId)?.name ?? 'Sala'
     onSaved(
       `Reserva confirmada: ${room}, ${minutesToLabel(start)}–${minutesToLabel(end)}.`,
-      roomInvite({ ...row, id: data.id as string }, room, [...picked, ...emails.valid]),
+      roomInvite({ ...row, id: data.id as string }, room, guests),
     )
   }
 
   return (
     <Modal
-      title="Nova reserva"
+      title={editing ? 'Editar reserva' : 'Nova reserva'}
       onClose={onClose}
       footer={
         <>
           <button type="button" className="btn" onClick={onClose} disabled={busy}>Cancelar</button>
           <button type="submit" form="booking-form" className="btn btn-primary" disabled={busy}>
-            {busy ? 'Reservando…' : 'Reservar'}
+            {editing ? (busy ? 'Salvando…' : 'Salvar alterações') : busy ? 'Reservando…' : 'Reservar'}
           </button>
         </>
       }
@@ -148,6 +200,7 @@ export function BookingForm({ rooms, settings, meId, initial, knownBookings, peo
             value={day}
             min={todayYmd(tz)}
             onChange={(e) => setDay(e.target.value)}
+            disabled={lockTime}
             required
           />
         </label>
@@ -163,6 +216,7 @@ export function BookingForm({ rooms, settings, meId, initial, knownBookings, peo
               list="start-options"
               value={startText}
               onChange={(e) => changeStart(e.target.value)}
+              disabled={lockTime}
               required
             />
             <datalist id="start-options">
@@ -182,6 +236,7 @@ export function BookingForm({ rooms, settings, meId, initial, knownBookings, peo
               list="end-options"
               value={endText}
               onChange={(e) => setEndText(e.target.value)}
+              disabled={lockTime}
               required
             />
             <datalist id="end-options">
@@ -191,10 +246,17 @@ export function BookingForm({ rooms, settings, meId, initial, knownBookings, peo
             </datalist>
           </label>
         </div>
+        {lockTime ? (
+          <p className="small muted" style={{ margin: '-6px 0 0' }}>
+            Sala reservada junto com um especialista: aqui dá para trocar a sala e o assunto. Para mudar o horário, cancele e agende de novo
+            na aba Especialistas.
+          </p>
+        ) : (
         <p className="small muted" style={{ margin: '-6px 0 0' }}>
           Digite qualquer horário (ex.: 09:10 às 09:45) ou escolha uma das sugestões.
           {start !== null && end !== null && end > start && ` Duração: ${formatDuration(end - start)}.`}
         </p>
+        )}
         <label className="field">
           <span>Assunto</span>
           <input
@@ -202,7 +264,7 @@ export function BookingForm({ rooms, settings, meId, initial, knownBookings, peo
             value={subject}
             maxLength={120}
             placeholder="Ex.: Reunião com cliente"
-            autoFocus
+            autoFocus={!editing}
             onChange={(e) => setSubject(e.target.value)}
             required
           />
@@ -213,7 +275,11 @@ export function BookingForm({ rooms, settings, meId, initial, knownBookings, peo
           onPickedChange={setPicked}
           extra={extra}
           onExtraChange={setExtra}
-          hint="Depois de reservar, o convite abre no seu Outlook."
+          hint={
+            editing
+              ? 'Se mudar sala ou horário, o convite atualizado abre no seu Outlook para reenviar.'
+              : 'Depois de reservar, o convite abre no seu Outlook.'
+          }
         />
         {error && <div className="alert" role="alert">{error}</div>}
       </form>

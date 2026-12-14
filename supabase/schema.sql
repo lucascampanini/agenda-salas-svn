@@ -113,6 +113,18 @@ declare
 begin
   select * into s from public.settings where id;
 
+  -- Edição: dono e data de criação não mudam. Se o horário não mudou (só o
+  -- assunto ou a sala), não revalida o horário: dá para renomear uma reunião
+  -- em andamento. A troca de sala continua barrada pela bookings_no_overlap.
+  if tg_op = 'UPDATE' then
+    new.user_id    := old.user_id;
+    new.created_at := old.created_at;
+    if new.starts_at = old.starts_at and new.ends_at = old.ends_at then
+      new.subject := btrim(new.subject);
+      return new;
+    end if;
+  end if;
+
   local_s  := new.starts_at at time zone s.timezone;
   local_e  := new.ends_at   at time zone s.timezone;
   step_sec := s.booking_step_minutes * 60;
@@ -295,7 +307,12 @@ create policy bookings_delete_own_or_admin on public.bookings
     or (select public.is_admin())
   );
 
--- Sem política de UPDATE em bookings: reservas não são editadas, só criadas/canceladas.
+-- edita só as próprias e só até a reunião terminar (assunto, sala, data e horário)
+drop policy if exists bookings_update_own on public.bookings;
+create policy bookings_update_own on public.bookings
+  for update to authenticated
+  using (user_id = (select auth.uid()) and (select public.is_active_user()) and ends_at > now())
+  with check (user_id = (select auth.uid()) and (select public.is_active_user()));
 
 -- ---------------------------------------------------------------------
 -- 9. Realtime (a agenda atualiza sozinha para todos)

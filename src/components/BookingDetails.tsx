@@ -13,10 +13,11 @@ interface Props {
   isAdmin: boolean
   onClose: () => void
   onInvite: () => void
+  onEdit: () => void
   onCancelled: (message: string) => void
 }
 
-export function BookingDetails({ booking, rooms, settings, meId, isAdmin, onClose, onInvite, onCancelled }: Props) {
+export function BookingDetails({ booking, rooms, settings, meId, isAdmin, onClose, onInvite, onEdit, onCancelled }: Props) {
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -66,7 +67,10 @@ export function BookingDetails({ booking, rooms, settings, meId, isAdmin, onClos
               <button className="btn btn-danger" onClick={() => setConfirming(true)}>Cancelar reserva</button>
             )}
             {mine && new Date(booking.ends_at) > new Date() && (
-              <button className="btn" onClick={onInvite}>Convite</button>
+              <>
+                <button className="btn" onClick={onEdit}>Editar</button>
+                <button className="btn" onClick={onInvite}>Convite</button>
+              </>
             )}
             <button className="btn btn-primary" onClick={onClose}>Fechar</button>
           </>

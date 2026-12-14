@@ -130,6 +130,7 @@ function Agenda({ me, onProfileChange }: { me: Profile; onProfileChange: (p: Pro
 
   const [creating, setCreating] = useState<{ roomId: string; day: string; start: number; end: number } | null>(null)
   const [selected, setSelected] = useState<Booking | null>(null)
+  const [editing, setEditing] = useState<Booking | null>(null)
   const [invite, setInvite] = useState<InviteEvent | null>(null)
   const [toast, setToast] = useState<{ text: string; kind: 'ok' | 'error'; id: number } | null>(null)
 
@@ -364,6 +365,7 @@ function Agenda({ me, onProfileChange }: { me: Profile; onProfileChange: (p: Pro
                 loading={loading}
                 onOpenDay={(d) => setDay(d)}
                 onInvite={openInvite}
+                onEdit={setEditing}
                 onCancelled={afterChange}
               />
             </div>
@@ -392,6 +394,31 @@ function Agenda({ me, onProfileChange }: { me: Profile; onProfileChange: (p: Pro
         />
       )}
 
+      {editing && (
+        <BookingForm
+          rooms={rooms}
+          settings={settings}
+          meId={me.id}
+          editing={editing}
+          initial={(() => {
+            const s = utcToZoned(new Date(editing.starts_at), tz)
+            const e = utcToZoned(new Date(editing.ends_at), tz)
+            return { roomId: editing.room_id, day: s.ymd, start: Math.round(s.minutes), end: Math.round(e.minutes) }
+          })()}
+          knownBookings={{ day, items: bookings }}
+          people={me.is_admin ? profiles : undefined}
+          onClose={() => {
+            setEditing(null)
+            load()
+          }}
+          onSaved={(message, ev) => {
+            setEditing(null)
+            afterChange(message)
+            if (ev) setInvite(ev)
+          }}
+        />
+      )}
+
       {selected && (
         <BookingDetails
           booking={selected}
@@ -401,6 +428,10 @@ function Agenda({ me, onProfileChange }: { me: Profile; onProfileChange: (p: Pro
           isAdmin={me.is_admin}
           onClose={() => setSelected(null)}
           onInvite={() => openInvite(selected)}
+          onEdit={() => {
+            setEditing(selected)
+            setSelected(null)
+          }}
           onCancelled={afterChange}
         />
       )}

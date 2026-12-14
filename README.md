@@ -68,6 +68,16 @@ Os dias úteis (segunda a sexta) estão fixos no trigger `validate_booking` e na
 
 Em **Admin → Salas** você cria, renomeia e exclui salas. Excluir uma sala apaga as reservas dela, e a tela avisa quantas reservas futuras serão perdidas antes de confirmar.
 
+## Editar uma reserva
+
+Quem reservou a sala clica na reserva (na grade ou em **Suas próximas reservas**) e em **Editar**: dá para mudar o assunto, a sala, a data e o horário sem cancelar. Vale até a reunião terminar. Só o assunto ou a sala também podem ser trocados com a reunião em andamento. As mesmas regras da reserva nova valem no banco (política `bookings_update_own` e trigger `validate_booking`). Se a sala foi reservada junto com um especialista, o horário fica travado (trigger `bookings_lock_specialist_time`): para mudar, cancele e agende de novo na aba Especialistas. Se a sala ou o horário mudarem, o convite atualizado abre para reenviar.
+
+Para aplicar num banco que já existe: `npx supabase db query --remote -f supabase/editar_reservas.sql`.
+
+## Relatório de uso (admin)
+
+Em **Admin → Relatório**: quantas reuniões cada pessoa agendou nas salas e com especialistas, com total e horas. Os atalhos **Semana** (segunda a domingo da semana atual), **Mês** (mês atual) e **3 meses** (mês atual e os dois anteriores) preenchem as datas **De/Até**, e dá para escolher qualquer período. Conta pela data da reunião. A sala reservada junto com o especialista conta só em Especialistas. Reservas canceladas não entram, porque o cancelamento apaga a reserva. Clique no título de uma coluna para ordenar.
+
 ## Agenda de especialistas
 
 Aba **Especialistas**: um administrador cria a agenda de um especialista que vem a Campo Grande (**+ Nova agenda**) informando a chegada (dia e hora) e a saída (dia e hora). Nos dias da visita o atendimento vai das 07:00 às 19:00, começando na chegada no primeiro dia e terminando na saída no último. Fim de semana só entra se marcado. A grade funciona como a de salas: cada assessor clica num horário livre e escolhe início e fim.
@@ -103,6 +113,7 @@ Administradores escolhem os convidados da reserva de sala numa lista com todos o
 
 ```
 supabase/schema.sql      script completo do banco (pode rodar mais de uma vez)
+supabase/editar_reservas.sql   só a mudança de dez/2026 (edição de reservas), para bancos que já existem
 supabase/functions/admin-users/index.ts   Edge Function: criar/desativar usuários, admin, senha
 .github/workflows/deploy.yml   publicação automática no GitHub Pages
 src/App.tsx              sessão, carregamento de dados, tempo real, navegação

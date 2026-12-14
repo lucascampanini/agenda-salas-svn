@@ -4,6 +4,7 @@ import { friendlyError } from '../lib/errors'
 import { adminApi } from '../lib/adminApi'
 import type { Profile, Room } from '../lib/types'
 import { ConfirmDialog, Modal } from './ui'
+import { UsageReport } from './UsageReport'
 
 interface Props {
   rooms: Room[]
@@ -16,7 +17,7 @@ interface Props {
 
 export function AdminPanel({ rooms, profiles, meId, onBack, notify, reload }: Props) {
   // abre direto em Usuários quando há cadastros aguardando aprovação
-  const [tab, setTab] = useState<'rooms' | 'users'>(() => (profiles.some((p) => p.pending) ? 'users' : 'rooms'))
+  const [tab, setTab] = useState<'rooms' | 'users' | 'report'>(() => (profiles.some((p) => p.pending) ? 'users' : 'rooms'))
   return (
     <div>
       <div className="admin-head">
@@ -28,10 +29,15 @@ export function AdminPanel({ rooms, profiles, meId, onBack, notify, reload }: Pr
           <button role="tab" aria-selected={tab === 'users'} className={`tab ${tab === 'users' ? 'is-active' : ''}`} onClick={() => setTab('users')}>
             Usuários
           </button>
+          <button role="tab" aria-selected={tab === 'report'} className={`tab ${tab === 'report' ? 'is-active' : ''}`} onClick={() => setTab('report')}>
+            Relatório
+          </button>
         </div>
         <button className="btn" onClick={onBack}>Voltar à agenda</button>
       </div>
-      {tab === 'rooms' ? (
+      {tab === 'report' ? (
+        <UsageReport profiles={profiles} />
+      ) : tab === 'rooms' ? (
         <RoomsAdmin rooms={rooms} notify={notify} reload={reload} />
       ) : (
         <UsersAdmin profiles={profiles} meId={meId} notify={notify} reload={reload} />

@@ -97,6 +97,28 @@ create trigger specialist_bookings_release_room
   after delete on public.specialist_bookings
   for each row execute function public.release_specialist_room();
 
+-- A sala de um horário com especialista pode ser trocada ou renomeada, mas o
+-- horário não: ele precisa bater com o do especialista.
+create or replace function public.lock_specialist_room_time()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if (new.starts_at, new.ends_at) is distinct from (old.starts_at, old.ends_at)
+     and exists (select 1 from public.specialist_bookings where room_booking_id = old.id) then
+    raise exception 'Esta sala foi reservada junto com um especialista. Para mudar o horário, cancele e agende de novo na aba Especialistas.';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists bookings_lock_specialist_time on public.bookings;
+create trigger bookings_lock_specialist_time
+  before update on public.bookings
+  for each row execute function public.lock_specialist_room_time();
+
 -- Um horário [p_s, p_e) cabe no atendimento da visita? Devolve o motivo, ou null se cabe.
 create or replace function public.specialist_window_error(v public.specialist_visits, p_s timestamptz, p_e timestamptz)
 returns text

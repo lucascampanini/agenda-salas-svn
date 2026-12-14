@@ -468,3 +468,27 @@ a.btn { text-decoration: none; }
 @media (max-width: 640px) {
   .visit-tab { min-width: 150px; }
 }
+
+/* ---------- Relatório (admin) ---------- */
+.report-filters { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.report-filters .tabs { align-self: flex-end; height: 38px; }
+.report-date .input { width: 160px; }
+.report-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 4px 0 16px; }
+.kpi { background: var(--surface-2); border-radius: var(--radius-sm); padding: 12px 14px; }
+.kpi-value { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.kpi-label { font-size: 12.5px; color: var(--text-muted); }
+.report-table-wrap { overflow-x: auto; }
+.report-table-wrap[aria-busy='true'] { opacity: 0.6; transition: opacity 0.15s; }
+.report-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.report-table th, .report-table td { padding: 9px 10px; border-top: 1px solid var(--border); text-align: left; vertical-align: middle; }
+.report-table thead th { border-top: 0; font-size: 12.5px; font-weight: 600; color: var(--text-muted); white-space: nowrap; }
+.report-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.report-table .strong { font-weight: 700; }
+.report-table tfoot td { font-weight: 700; border-top: 2px solid var(--border-strong); }
+.report-table tr.is-zero td { color: var(--text-faint); }
+.report-empty { text-align: center; padding: 24px 10px !important; }
+.th-sort { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; display: inline-flex; gap: 4px; }
+.th-sort:hover { color: var(--text); }
+.sort-arrow { display: inline-block; width: 10px; }
+.report-foot { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+@media (max-width: 700px) { .report-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
