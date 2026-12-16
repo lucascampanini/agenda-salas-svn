@@ -1,8 +1,9 @@
 -- =====================================================================
 -- Edição de reservas de sala (dez/2026)
 -- Aplica no banco que já existe só o que mudou no schema.sql e no
--- especialistas.sql. Pode rodar mais de uma vez.
--- Supabase -> SQL Editor -> colar tudo -> Run
+-- especialistas.sql.
+-- ATENÇÃO: não rode de novo depois do agenda_de_quem.sql (ele substitui
+-- partes deste script; rodar este por último desfaz a edição pelo admin).
 -- =====================================================================
 
 create or replace function public.validate_booking()

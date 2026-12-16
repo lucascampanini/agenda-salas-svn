@@ -1,12 +1,14 @@
 import { useState } from 'react'
-import type { Booking, Room, Settings } from '../lib/types'
+import type { Booking, Profile, Room, Settings } from '../lib/types'
 import { minutesToLabel, shortDate, todayYmd, utcToZoned, weekdayShort, addDays } from '../lib/time'
 import { cancelBooking } from '../lib/bookings'
 import { ConfirmDialog } from './ui'
+import { bookedByOther } from './OwnerSelect'
 
 interface Props {
   items: Booking[]
   rooms: Room[]
+  people: Profile[]
   settings: Settings
   loading: boolean
   onOpenDay: (ymd: string) => void
@@ -15,7 +17,7 @@ interface Props {
   onCancelled: (message: string) => void
 }
 
-export function UpcomingPanel({ items, rooms, settings, loading, onOpenDay, onInvite, onEdit, onCancelled }: Props) {
+export function UpcomingPanel({ items, rooms, people, settings, loading, onOpenDay, onInvite, onEdit, onCancelled }: Props) {
   const [target, setTarget] = useState<Booking | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -56,6 +58,7 @@ export function UpcomingPanel({ items, rooms, settings, loading, onOpenDay, onIn
           {items.map((b) => {
             const s = utcToZoned(new Date(b.starts_at), tz)
             const e = utcToZoned(new Date(b.ends_at), tz)
+            const bookedBy = bookedByOther(b, people)
             return (
               <li key={b.id}>
                 <button
@@ -67,7 +70,7 @@ export function UpcomingPanel({ items, rooms, settings, loading, onOpenDay, onIn
                   {dayLabel(s.ymd)} · {minutesToLabel(s.minutes)}–{minutesToLabel(e.minutes)}
                 </button>
                 <div className="up-subject">{b.subject}</div>
-                <div className="up-room">{roomName(b.room_id)}</div>
+                <div className="up-room">{roomName(b.room_id)}{bookedBy && ` · agendado por ${bookedBy}`}</div>
                 <div className="up-actions">
                   <button className="btn btn-sm" onClick={() => onEdit(b)}>
                     Editar

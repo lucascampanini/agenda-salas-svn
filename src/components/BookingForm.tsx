@@ -6,6 +6,7 @@ import { formatDuration, isoWeekday, minutesToLabel, parseTime, timeToMinutes, t
 import { parseEmails, roomInvite, type InviteEvent } from '../lib/invite'
 import { Modal } from './ui'
 import { EmailPicker } from './EmailPicker'
+import { OwnerSelect } from './OwnerSelect'
 
 interface Props {
   rooms: Room[]
@@ -14,7 +15,7 @@ interface Props {
   initial: { roomId: string; day: string; start: number; end: number }
   /** Reservas já carregadas do dia exibido, para avisar conflito antes de enviar */
   knownBookings: { day: string; items: Booking[] }
-  /** Colegas cadastrados para o convite (só para administradores) */
+  /** Colegas cadastrados, para o convite e para escolher de quem é a agenda (só administradores) */
   people?: Profile[]
   /** Reserva existente: o formulário edita em vez de criar */
   editing?: Booking
@@ -36,6 +37,8 @@ export function BookingForm({ rooms, settings, meId, initial, knownBookings, peo
   const [endText, setEndText] = useState(minutesToLabel(initial.end))
   const start = parseTime(startText)
   const end = parseTime(endText)
+  // admin escolhe de quem é a agenda; começa vazio para ninguém esquecer de trocar
+  const [ownerId, setOwnerId] = useState(editing?.user_id ?? (people ? '' : meId))
   const [subject, setSubject] = useState(editing?.subject ?? '')
   // sala reservada junto com especialista: o horário fica travado (só muda sala e assunto)
   const [lockTime, setLockTime] = useState(false)
@@ -85,6 +88,7 @@ export function BookingForm({ rooms, settings, meId, initial, knownBookings, peo
 
   function validate(): string | null {
     const today = todayYmd(tz)
+    if (!ownerId) return 'Escolha de quem é a agenda.'
     if (timeUnchanged) {
       // só assunto/sala: vale até para reunião em andamento
       if (!subject.trim()) return 'Informe o assunto da reunião.'
@@ -134,29 +138,33 @@ export function BookingForm({ rooms, settings, meId, initial, knownBookings, peo
     setError(null)
     const row = {
       room_id: roomId,
-      user_id: meId,
+      user_id: ownerId,
       starts_at: zonedToUtc(day, start, tz).toISOString(),
       ends_at: zonedToUtc(day, end, tz).toISOString(),
       subject: subject.trim(),
     }
     const room = rooms.find((r) => r.id === roomId)?.name ?? 'Sala'
-    const guests = [...picked, ...emails.valid]
+    // agenda de um colega: ele entra no convite
+    const ownerEmail = ownerId !== meId ? people?.find((p) => p.id === ownerId)?.email : undefined
+    const typed = [...picked, ...emails.valid]
+    const guests = ownerEmail ? [ownerEmail, ...typed] : typed
 
     if (editing) {
+      const ownerChanged = ownerId !== editing.user_id
       const { room_id, starts_at, ends_at, subject: subj } = row
       const { data, error } = await supabase
         .from('bookings')
-        .update({ room_id, starts_at, ends_at, subject: subj })
+        .update({ room_id, starts_at, ends_at, subject: subj, ...(ownerChanged ? { user_id: ownerId } : {}) })
         .eq('id', editing.id)
         .select('id')
       setBusy(false)
       if (error) return setError(friendlyError(error))
       // RLS não gera erro: a linha simplesmente não é alterada
-      if (!data?.length) return setError('Não foi possível salvar: só quem reservou pode editar, e só até a reunião terminar.')
+      if (!data?.length) return setError('Não foi possível salvar: só o dono da agenda ou um administrador pode editar, e só até a reunião terminar.')
       const moved = !timeUnchanged || roomId !== editing.room_id
       onSaved(
         `Reserva atualizada: ${room}, ${minutesToLabel(start)}–${minutesToLabel(end)}.`,
-        moved || guests.length ? roomInvite({ ...row, id: editing.id }, room, guests) : null,
+        moved || ownerChanged || typed.length ? roomInvite({ ...row, id: editing.id }, room, guests) : null,
       )
       return
     }
@@ -184,6 +192,7 @@ export function BookingForm({ rooms, settings, meId, initial, knownBookings, peo
       }
     >
       <form id="booking-form" className="stack" onSubmit={submit} noValidate>
+        {people && <OwnerSelect people={people} meId={meId} value={ownerId} onChange={setOwnerId} />}
         <label className="field">
           <span>Sala</span>
           <select className="select" value={roomId} onChange={(e) => setRoomId(e.target.value)}>

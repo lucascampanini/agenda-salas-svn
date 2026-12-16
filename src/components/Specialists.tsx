@@ -19,9 +19,10 @@ import {
 import { OFFICE_NAME, parseEmails, type InviteEvent } from '../lib/invite'
 import { ConfirmDialog, Modal } from './ui'
 import { InviteModal } from './InviteModal'
+import { OwnerSelect, bookedByOther } from './OwnerSelect'
 
 const SB_COLUMNS =
-  'id, visit_id, user_id, starts_at, ends_at, subject, location, room_booking_id, external_place, guest_emails, profiles(full_name, email)'
+  'id, visit_id, user_id, created_by, starts_at, ends_at, subject, location, room_booking_id, external_place, guest_emails, profiles(full_name, email)'
 const DEFAULT_MINUTES = 60
 const MIN_GAP = 10 // intervalos livres menores que isso não aparecem
 // atendimento nos dias da visita (padrão do banco: specialist_visits.day_start/day_end)
@@ -30,6 +31,7 @@ const DAY_END = '19:00:00'
 
 interface Props {
   me: Profile
+  profiles: Profile[]
   rooms: Room[]
   settings: Settings
   notify: (text: string, kind?: 'ok' | 'error') => void
@@ -37,7 +39,7 @@ interface Props {
 
 type Pick3 = { day: string; start: number; end: number }
 
-export function SpecialistsView({ me, rooms, settings, notify }: Props) {
+export function SpecialistsView({ me, profiles, rooms, settings, notify }: Props) {
   const tz = settings.timezone
   const [visits, setVisits] = useState<SpecialistVisit[]>([])
   const [items, setItems] = useState<SpecialistBooking[]>([])
@@ -116,7 +118,10 @@ export function SpecialistsView({ me, rooms, settings, notify }: Props) {
       const { data } = await supabase.from('bookings').select('room_id').eq('id', b.room_booking_id).maybeSingle()
       room = data ? roomName(data.room_id as string) : null
     }
-    setInvite(buildInvite(v, b, room))
+    const ev = buildInvite(v, b, room)
+    // convite da agenda de um colega já sai com o e-mail dele
+    const owner = b.user_id !== me.id ? b.profiles?.email : undefined
+    setInvite(owner ? { ...ev, attendees: [...new Set([...ev.attendees, owner])] } : ev)
   }
 
   async function confirmCancel() {
@@ -197,6 +202,7 @@ export function SpecialistsView({ me, rooms, settings, notify }: Props) {
                   visit={selected}
                   items={items.filter((b) => b.visit_id === selected.id)}
                   me={me}
+                  profiles={profiles}
                   now={now}
                   tz={tz}
                   step={settings.slot_minutes}
@@ -254,6 +260,8 @@ export function SpecialistsView({ me, rooms, settings, notify }: Props) {
           items={items.filter((b) => b.visit_id === booking.visit.id)}
           rooms={rooms}
           settings={settings}
+          me={me}
+          profiles={profiles}
           onClose={() => {
             setBooking(null)
             load()
@@ -339,6 +347,7 @@ function VisitPanel({
   visit,
   items,
   me,
+  profiles,
   now,
   tz,
   step,
@@ -351,6 +360,7 @@ function VisitPanel({
   visit: SpecialistVisit
   items: SpecialistBooking[]
   me: Profile
+  profiles: Profile[]
   now: Date
   tz: string
   step: number
@@ -480,6 +490,7 @@ function VisitPanel({
           booking={details}
           visit={visit}
           me={me}
+          profiles={profiles}
           tz={tz}
           now={now}
           onClose={() => setDetails(null)}
@@ -495,6 +506,7 @@ function SpecialistBookingDetails({
   booking: b,
   visit,
   me,
+  profiles,
   tz,
   now,
   onClose,
@@ -504,6 +516,7 @@ function SpecialistBookingDetails({
   booking: SpecialistBooking
   visit: SpecialistVisit
   me: Profile
+  profiles: Profile[]
   tz: string
   now: Date
   onClose: () => void
@@ -514,6 +527,7 @@ function SpecialistBookingDetails({
   const e = utcToZoned(new Date(b.ends_at), tz)
   const isMine = b.user_id === me.id
   const active = new Date(b.ends_at) > now
+  const bookedBy = bookedByOther(b, profiles)
   return (
     <Modal
       title={b.subject}
@@ -521,7 +535,7 @@ function SpecialistBookingDetails({
       footer={
         <>
           {active && (isMine || me.is_admin) && <button className="btn btn-danger" onClick={onCancel}>Cancelar horário</button>}
-          {active && isMine && <button className="btn" onClick={onInvite}>Convite</button>}
+          {active && (isMine || me.is_admin) && <button className="btn" onClick={onInvite}>Convite</button>}
           <button className="btn btn-primary" onClick={onClose}>Fechar</button>
         </>
       }
@@ -533,8 +547,14 @@ function SpecialistBookingDetails({
         <dd>{longDate(s.ymd)}</dd>
         <dt>Horário</dt>
         <dd>{minutesToLabel(s.minutes)} às {minutesToLabel(e.minutes)}</dd>
-        <dt>Agendado por</dt>
+        <dt>Agenda de</dt>
         <dd>{isMine ? `Você (${b.profiles?.full_name ?? ''})` : b.profiles?.full_name ?? '—'}</dd>
+        {bookedBy && (
+          <>
+            <dt>Agendado por</dt>
+            <dd>{bookedBy}</dd>
+          </>
+        )}
         <dt>Local</dt>
         <dd>{b.location === 'office' ? 'No escritório (sala reservada)' : b.external_place || 'Fora do escritório'}</dd>
         {b.guest_emails.length > 0 && (
@@ -556,6 +576,8 @@ function SpecialistBookingForm({
   items,
   rooms,
   settings,
+  me,
+  profiles,
   onClose,
   onSaved,
 }: {
@@ -564,6 +586,8 @@ function SpecialistBookingForm({
   items: SpecialistBooking[]
   rooms: Room[]
   settings: Settings
+  me: Profile
+  profiles: Profile[]
   onClose: () => void
   onSaved: (message: string, ev: InviteEvent) => void
 }) {
@@ -580,6 +604,8 @@ function SpecialistBookingForm({
   const timesOk = start !== null && end !== null && end > start
 
   const [subject, setSubject] = useState('')
+  // admin escolhe de quem é a agenda; começa vazio para ninguém esquecer de trocar
+  const [ownerId, setOwnerId] = useState(me.is_admin ? '' : me.id)
   const [location, setLocation] = useState<'office' | 'external'>('office')
   const [roomId, setRoomId] = useState<string>('')
   const [place, setPlace] = useState('')
@@ -639,6 +665,7 @@ function SpecialistBookingForm({
   }
 
   function validate(): string | null {
+    if (!ownerId) return 'Escolha de quem é a agenda.'
     if (!day) return 'Escolha o dia.'
     if (start === null) return 'Informe o horário de início (ex.: 09:10).'
     if (end === null) return 'Informe o horário de fim (ex.: 10:00).'
@@ -680,6 +707,7 @@ function SpecialistBookingForm({
       p_room_id: where === 'office' ? roomId : null,
       p_external_place: where === 'external' ? place.trim() : '',
       p_guest_emails: parsed.valid,
+      p_user_id: ownerId,
     })
     setBusy(false)
     if (error) return setError(friendlyError(error))
@@ -693,10 +721,12 @@ function SpecialistBookingForm({
       external_place: place.trim(),
       guest_emails: parsed.valid,
     }
+    const inviteEv = buildInvite(visit, booking, room)
+    const ownerEmail = ownerId !== me.id ? profiles.find((p) => p.id === ownerId)?.email : undefined
     const at = `${dayLabel(day, tz).toLowerCase()} às ${minutesToLabel(start)}`
     onSaved(
       room ? `Agendado com ${visit.specialist_name} ${at}. ${room} reservada.` : `Agendado com ${visit.specialist_name} ${at}.`,
-      buildInvite(visit, booking, room),
+      ownerEmail ? { ...inviteEv, attendees: [...new Set([...inviteEv.attendees, ownerEmail])] } : inviteEv,
     )
   }
 
@@ -714,6 +744,7 @@ function SpecialistBookingForm({
       }
     >
       <form id="specialist-form" className="stack" onSubmit={submit} noValidate>
+        {me.is_admin && <OwnerSelect people={profiles} meId={me.id} value={ownerId} onChange={setOwnerId} />}
         <label className="field">
           <span>Dia</span>
           <select className="select" value={day} onChange={(e) => setDay(e.target.value)}>

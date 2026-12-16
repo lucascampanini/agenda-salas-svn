@@ -113,11 +113,10 @@ declare
 begin
   select * into s from public.settings where id;
 
-  -- Edição: dono e data de criação não mudam. Se o horário não mudou (só o
+  -- Edição: a data de criação não muda (o dono é conferido em set_booking_owner). Se o horário não mudou (só o
   -- assunto ou a sala), não revalida o horário: dá para renomear uma reunião
   -- em andamento. A troca de sala continua barrada pela bookings_no_overlap.
   if tg_op = 'UPDATE' then
-    new.user_id    := old.user_id;
     new.created_at := old.created_at;
     if new.starts_at = old.starts_at and new.ends_at = old.ends_at then
       new.subject := btrim(new.subject);
@@ -161,6 +160,46 @@ drop trigger if exists bookings_validate on public.bookings;
 create trigger bookings_validate
   before insert or update on public.bookings
   for each row execute function public.validate_booking();
+
+-- De quem é a agenda (user_id) e quem agendou (created_by). Admin pode agendar
+-- para um colega com login ativo; os demais só para si (ver políticas RLS).
+-- created_by fica SEM foreign key de propósito: uma segunda ligação com profiles
+-- deixaria ambíguo o "profiles(full_name)" das consultas do site.
+-- null = reserva anterior a dez/2026 (quem agendou é o próprio dono).
+alter table public.bookings add column if not exists created_by uuid;
+
+create or replace function public.set_booking_owner()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if tg_op = 'INSERT' then
+    new.created_by := coalesce(auth.uid(), new.created_by);
+    if new.user_id = auth.uid() then
+      return new;
+    end if;
+  else
+    new.created_by := old.created_by;
+    if new.user_id = old.user_id then
+      return new;
+    end if;
+    if auth.uid() is not null and not public.is_admin() then
+      raise exception 'Só um administrador pode mudar de quem é a agenda.';
+    end if;
+  end if;
+  if not exists (select 1 from public.profiles where id = new.user_id and active) then
+    raise exception 'Escolha uma pessoa com login ativo para a agenda.';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists bookings_owner on public.bookings;
+create trigger bookings_owner
+  before insert or update on public.bookings
+  for each row execute function public.set_booking_owner();
 
 -- ---------------------------------------------------------------------
 -- 6. Perfil criado automaticamente quando um usuário é criado
@@ -292,11 +331,15 @@ drop policy if exists bookings_select on public.bookings;
 create policy bookings_select on public.bookings
   for select to authenticated using ((select public.is_active_user()));
 
--- só cria reserva em nome próprio
+-- cria em nome próprio; admin cria também para um colega (login ativo: set_booking_owner)
 drop policy if exists bookings_insert_own on public.bookings;
-create policy bookings_insert_own on public.bookings
+drop policy if exists bookings_insert_own_or_admin on public.bookings;
+create policy bookings_insert_own_or_admin on public.bookings
   for insert to authenticated
-  with check (user_id = (select auth.uid()) and (select public.is_active_user()));
+  with check (
+    (user_id = (select auth.uid()) and (select public.is_active_user()))
+    or (select public.is_admin())
+  );
 
 -- cancela as próprias; admin cancela qualquer uma
 drop policy if exists bookings_delete_own_or_admin on public.bookings;
@@ -307,12 +350,19 @@ create policy bookings_delete_own_or_admin on public.bookings
     or (select public.is_admin())
   );
 
--- edita só as próprias e só até a reunião terminar (assunto, sala, data e horário)
+-- edita as próprias (admin edita qualquer uma), só até a reunião terminar
 drop policy if exists bookings_update_own on public.bookings;
-create policy bookings_update_own on public.bookings
+drop policy if exists bookings_update_own_or_admin on public.bookings;
+create policy bookings_update_own_or_admin on public.bookings
   for update to authenticated
-  using (user_id = (select auth.uid()) and (select public.is_active_user()) and ends_at > now())
-  with check (user_id = (select auth.uid()) and (select public.is_active_user()));
+  using (
+    ends_at > now()
+    and ((user_id = (select auth.uid()) and (select public.is_active_user())) or (select public.is_admin()))
+  )
+  with check (
+    (user_id = (select auth.uid()) and (select public.is_active_user()))
+    or (select public.is_admin())
+  );
 
 -- ---------------------------------------------------------------------
 -- 9. Realtime (a agenda atualiza sozinha para todos)

@@ -119,6 +119,28 @@ create trigger bookings_lock_specialist_time
   before update on public.bookings
   for each row execute function public.lock_specialist_room_time();
 
+-- Quem agendou (null = antes de dez/2026). Sem foreign key, pelo mesmo motivo de bookings.created_by.
+alter table public.specialist_bookings add column if not exists created_by uuid;
+
+-- Admin trocou de quem é a sala: o horário com o especialista acompanha.
+create or replace function public.sync_specialist_owner()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  update public.specialist_bookings set user_id = new.user_id where room_booking_id = new.id;
+  return null;
+end;
+$$;
+
+drop trigger if exists bookings_sync_specialist_owner on public.bookings;
+create trigger bookings_sync_specialist_owner
+  after update of user_id on public.bookings
+  for each row when (new.user_id is distinct from old.user_id)
+  execute function public.sync_specialist_owner();
+
 -- Um horário [p_s, p_e) cabe no atendimento da visita? Devolve o motivo, ou null se cabe.
 create or replace function public.specialist_window_error(v public.specialist_visits, p_s timestamptz, p_e timestamptz)
 returns text
@@ -203,6 +225,8 @@ create trigger specialist_visits_validate
 -- ---------------------------------------------------------------------
 -- 4. Agendar (tudo ou nada: horário do especialista + sala)
 -- ---------------------------------------------------------------------
+-- a versão antiga (sem p_user_id) precisa sair: as duas juntas deixariam a chamada ambígua
+drop function if exists public.book_specialist(uuid, timestamptz, timestamptz, text, text, uuid, text, text[]);
 create or replace function public.book_specialist(
   p_visit_id       uuid,
   p_starts_at      timestamptz,
@@ -211,7 +235,8 @@ create or replace function public.book_specialist(
   p_location       text,
   p_room_id        uuid    default null,
   p_external_place text    default '',
-  p_guest_emails   text[]  default '{}'
+  p_guest_emails   text[]  default '{}',
+  p_user_id        uuid default null -- de quem é a agenda (só admin escolhe outra pessoa)
 )
 returns uuid
 language plpgsql
@@ -220,6 +245,7 @@ set search_path = ''
 as $$
 declare
   uid     uuid := auth.uid();
+  owner   uuid := coalesce(p_user_id, auth.uid());
   v       public.specialist_visits;
   emails  text[];
   bad     text;
@@ -229,6 +255,15 @@ declare
 begin
   if uid is null or not public.is_active_user() then
     raise exception 'Você não tem permissão para fazer isso.' using errcode = '42501';
+  end if;
+
+  if owner <> uid then
+    if not public.is_admin() then
+      raise exception 'Só um administrador pode agendar para outra pessoa.' using errcode = '42501';
+    end if;
+    if not exists (select 1 from public.profiles where id = owner and active) then
+      raise exception 'Escolha uma pessoa com login ativo para a agenda.';
+    end if;
   end if;
 
   -- trava a visita: dois agendamentos simultâneos na mesma visita entram em fila
@@ -276,7 +311,7 @@ begin
       -- passa pelas mesmas regras da agenda de salas (validate_booking e anti-sobreposição)
       insert into public.bookings (room_id, user_id, starts_at, ends_at, subject)
       values (
-        p_room_id, uid, p_starts_at, p_ends_at,
+        p_room_id, owner, p_starts_at, p_ends_at,
         left('Especialista ' || v.specialist_name || ': ' || btrim(p_subject), 120)
       )
       returning id into room_bk;
@@ -288,11 +323,12 @@ begin
   end if;
 
   insert into public.specialist_bookings
-    (visit_id, user_id, starts_at, ends_at, subject, location, room_booking_id, external_place, guest_emails)
+    (visit_id, user_id, starts_at, ends_at, subject, location, room_booking_id, external_place, guest_emails, created_by)
   values (
-    p_visit_id, uid, p_starts_at, p_ends_at, btrim(p_subject), p_location, room_bk,
+    p_visit_id, owner, p_starts_at, p_ends_at, btrim(p_subject), p_location, room_bk,
     case when p_location = 'external' then left(btrim(coalesce(p_external_place, '')), 160) else '' end,
-    emails
+    emails,
+    uid
   )
   returning id into new_id;
 
@@ -323,12 +359,12 @@ begin
 end;
 $$;
 
-revoke execute on function public.book_specialist(uuid, timestamptz, timestamptz, text, text, uuid, text, text[]) from public, anon;
+revoke execute on function public.book_specialist(uuid, timestamptz, timestamptz, text, text, uuid, text, text[], uuid) from public, anon;
 revoke execute on function public.cancel_specialist_booking(uuid) from public, anon;
 revoke execute on function public.release_specialist_room() from public, anon, authenticated;
 revoke execute on function public.specialist_window_error(public.specialist_visits, timestamptz, timestamptz) from public, anon;
 grant  execute on function public.specialist_window_error(public.specialist_visits, timestamptz, timestamptz) to authenticated;
-grant  execute on function public.book_specialist(uuid, timestamptz, timestamptz, text, text, uuid, text, text[]) to authenticated;
+grant  execute on function public.book_specialist(uuid, timestamptz, timestamptz, text, text, uuid, text, text[], uuid) to authenticated;
 grant  execute on function public.cancel_specialist_booking(uuid) to authenticated;
 
 -- ---------------------------------------------------------------------

@@ -25,7 +25,8 @@ export interface Room {
 export interface Booking {
   id: string
   room_id: string
-  user_id: string
+  user_id: string // de quem é a agenda
+  created_by: string | null // quem agendou (null = reservas antigas)
   starts_at: string
   ends_at: string
   subject: string
@@ -57,7 +58,8 @@ export interface SpecialistVisit {
 export interface SpecialistBooking {
   id: string
   visit_id: string
-  user_id: string
+  user_id: string // de quem é a agenda
+  created_by: string | null // quem agendou (null = reservas antigas)
   starts_at: string
   ends_at: string
   subject: string

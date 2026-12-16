@@ -70,13 +70,21 @@ Em **Admin → Salas** você cria, renomeia e exclui salas. Excluir uma sala apa
 
 ## Editar uma reserva
 
-Quem reservou a sala clica na reserva (na grade ou em **Suas próximas reservas**) e em **Editar**: dá para mudar o assunto, a sala, a data e o horário sem cancelar. Vale até a reunião terminar. Só o assunto ou a sala também podem ser trocados com a reunião em andamento. As mesmas regras da reserva nova valem no banco (política `bookings_update_own` e trigger `validate_booking`). Se a sala foi reservada junto com um especialista, o horário fica travado (trigger `bookings_lock_specialist_time`): para mudar, cancele e agende de novo na aba Especialistas. Se a sala ou o horário mudarem, o convite atualizado abre para reenviar.
+O dono da agenda (ou um administrador) clica na reserva (na grade ou em **Suas próximas reservas**) e em **Editar**: dá para mudar o assunto, a sala, a data e o horário sem cancelar. Vale até a reunião terminar. Só o assunto ou a sala também podem ser trocados com a reunião em andamento. As mesmas regras da reserva nova valem no banco (política `bookings_update_own_or_admin` e trigger `validate_booking`). Se a sala foi reservada junto com um especialista, o horário fica travado (trigger `bookings_lock_specialist_time`): para mudar, cancele e agende de novo na aba Especialistas. Se a sala ou o horário mudarem, o convite atualizado abre para reenviar.
 
 Para aplicar num banco que já existe: `npx supabase db query --remote -f supabase/editar_reservas.sql`.
 
+## De quem é a agenda (admin agenda para um colega)
+
+Administradores veem o campo **De quem é a agenda** ao reservar uma sala ou marcar com um especialista. A lista só tem logins ativos e começa vazia, para ninguém esquecer de escolher (**Eu mesmo** é a primeira opção). A reserva passa a ser do colega: aparece nas próximas reservas dele, e ele pode editar ou cancelar. Quem agendou fica em `created_by` e aparece nos detalhes como **Agendado por**. Administradores podem editar qualquer reserva de sala, inclusive trocar o dono.
+
+As regras ficam no banco (`set_booking_owner`, `book_specialist` e as políticas de `bookings`). `created_by` não tem foreign key de propósito: uma segunda ligação com `profiles` quebraria as consultas do site. Reservas anteriores a 16/12/2026 ficaram como estavam.
+
+Para aplicar num banco que já existe: `npx supabase db query --remote -f supabase/agenda_de_quem.sql` (depois do `editar_reservas.sql`).
+
 ## Relatório de uso (admin)
 
-Em **Admin → Relatório**: quantas reuniões cada pessoa agendou nas salas e com especialistas, com total e horas. Os atalhos **Semana** (segunda a domingo da semana atual), **Mês** (mês atual) e **3 meses** (mês atual e os dois anteriores) preenchem as datas **De/Até**, e dá para escolher qualquer período. Conta pela data da reunião. A sala reservada junto com o especialista conta só em Especialistas. Reservas canceladas não entram, porque o cancelamento apaga a reserva. Clique no título de uma coluna para ordenar.
+Em **Admin → Relatório**: quantas reuniões cada pessoa teve nas salas e com especialistas, com total, quantas foram agendadas por outra pessoa e horas. Conta para o dono da agenda. Os atalhos **Semana** (segunda a domingo da semana atual), **Mês** (mês atual) e **3 meses** (mês atual e os dois anteriores) preenchem as datas **De/Até**, e dá para escolher qualquer período. Conta pela data da reunião. A sala reservada junto com o especialista conta só em Especialistas. Reservas canceladas não entram, porque o cancelamento apaga a reserva. Clique no título de uma coluna para ordenar.
 
 ## Agenda de especialistas
 

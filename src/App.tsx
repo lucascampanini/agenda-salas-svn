@@ -27,7 +27,7 @@ import { InviteModal } from './components/InviteModal'
 import { roomInvite, type InviteEvent } from './lib/invite'
 import { IconLeft, IconLogout, IconMoon, IconRight, IconSettings, IconSun, Toast } from './components/ui'
 
-const BOOKING_COLUMNS = 'id, room_id, user_id, starts_at, ends_at, subject, profiles(full_name)'
+const BOOKING_COLUMNS = 'id, room_id, user_id, created_by, starts_at, ends_at, subject, profiles(full_name)'
 
 /* ------------------------------ Tema ------------------------------ */
 
@@ -231,7 +231,9 @@ function Agenda({ me, onProfileChange }: { me: Profile; onProfileChange: (p: Pro
 
   function openInvite(b: Booking) {
     setSelected(null)
-    setInvite(roomInvite(b, rooms.find((r) => r.id === b.room_id)?.name ?? 'Sala', []))
+    // convite da agenda de um colega já sai com o e-mail dele
+    const owner = b.user_id !== me.id ? profiles.find((p) => p.id === b.user_id)?.email : undefined
+    setInvite(roomInvite(b, rooms.find((r) => r.id === b.room_id)?.name ?? 'Sala', owner ? [owner] : []))
   }
 
   function afterChange(message: string) {
@@ -295,7 +297,7 @@ function Agenda({ me, onProfileChange }: { me: Profile; onProfileChange: (p: Pro
             </div>
 
             {section === 'especialistas' ? (
-              <SpecialistsView me={me} rooms={rooms} settings={settings} notify={notify} />
+              <SpecialistsView me={me} profiles={profiles} rooms={rooms} settings={settings} notify={notify} />
             ) : (
             <>
             <div className="toolbar">
@@ -360,6 +362,7 @@ function Agenda({ me, onProfileChange }: { me: Profile; onProfileChange: (p: Pro
 
               <UpcomingPanel
                 items={upcoming}
+                people={profiles}
                 rooms={rooms}
                 settings={settings}
                 loading={loading}
@@ -422,6 +425,7 @@ function Agenda({ me, onProfileChange }: { me: Profile; onProfileChange: (p: Pro
       {selected && (
         <BookingDetails
           booking={selected}
+          people={profiles}
           rooms={rooms}
           settings={settings}
           meId={me.id}

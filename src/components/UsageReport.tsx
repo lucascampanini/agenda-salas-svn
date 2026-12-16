@@ -11,6 +11,7 @@ type Preset = 'week' | 'month' | '3months' | 'custom'
 
 interface Row {
   user_id: string
+  created_by: string | null
   starts_at: string
   ends_at: string
 }
@@ -29,10 +30,11 @@ interface Line {
   rooms: number
   specialists: number
   total: number
+  byOther: number // agendadas por outra pessoa (ex.: recepção)
   minutes: number
 }
 
-type SortKey = 'name' | 'rooms' | 'specialists' | 'total' | 'minutes'
+type SortKey = 'name' | 'rooms' | 'specialists' | 'total' | 'byOther' | 'minutes'
 
 function firstOfMonth(ymd: string, monthsBack = 0) {
   let [y, m] = ymd.split('-').map(Number)
@@ -101,8 +103,8 @@ export function UsageReport({ profiles }: { profiles: Profile[] }) {
     setLoading(true)
     setError(null)
     Promise.all([
-      fetchAll<RoomRow>('bookings', 'id, user_id, starts_at, ends_at', fromIso, toIso),
-      fetchAll<SpecRow>('specialist_bookings', 'user_id, starts_at, ends_at, room_booking_id', fromIso, toIso),
+      fetchAll<RoomRow>('bookings', 'id, user_id, created_by, starts_at, ends_at', fromIso, toIso),
+      fetchAll<SpecRow>('specialist_bookings', 'user_id, created_by, starts_at, ends_at, room_booking_id', fromIso, toIso),
     ])
       .then(([rooms, specs]) => {
         if (!alive) return
@@ -131,6 +133,7 @@ export function UsageReport({ profiles }: { profiles: Profile[] }) {
           rooms: 0,
           specialists: 0,
           total: 0,
+          byOther: 0,
           minutes: 0,
         }
         byId.set(id, l)
@@ -145,11 +148,13 @@ export function UsageReport({ profiles }: { profiles: Profile[] }) {
       if (linked.has(r.id)) continue
       const l = line(r.user_id)
       l.rooms += 1
+      if (r.created_by && r.created_by !== r.user_id) l.byOther += 1
       l.minutes += minutesOf(r)
     }
     for (const s of specRows) {
       const l = line(s.user_id)
       l.specialists += 1
+      if (s.created_by && s.created_by !== s.user_id) l.byOther += 1
       l.minutes += minutesOf(s)
     }
     for (const l of byId.values()) l.total = l.rooms + l.specialists
@@ -167,8 +172,8 @@ export function UsageReport({ profiles }: { profiles: Profile[] }) {
   }, [lines, sort, showZero])
 
   const totals = lines.reduce(
-    (t, l) => ({ rooms: t.rooms + l.rooms, specialists: t.specialists + l.specialists, total: t.total + l.total, minutes: t.minutes + l.minutes }),
-    { rooms: 0, specialists: 0, total: 0, minutes: 0 },
+    (t, l) => ({ rooms: t.rooms + l.rooms, specialists: t.specialists + l.specialists, total: t.total + l.total, byOther: t.byOther + l.byOther, minutes: t.minutes + l.minutes }),
+    { rooms: 0, specialists: 0, total: 0, byOther: 0, minutes: 0 },
   )
   const people = lines.filter((l) => l.total > 0).length
   const zeroCount = lines.filter((l) => l.total === 0).length
@@ -245,7 +250,7 @@ export function UsageReport({ profiles }: { profiles: Profile[] }) {
             </div>
             <div className="kpi">
               <div className="kpi-value">{people}</div>
-              <div className="kpi-label">pessoas agendaram</div>
+              <div className="kpi-label">pessoas com reunião</div>
             </div>
           </div>
 
@@ -257,6 +262,7 @@ export function UsageReport({ profiles }: { profiles: Profile[] }) {
                   {th('rooms', 'Salas')}
                   {th('specialists', 'Especialistas')}
                   {th('total', 'Total')}
+                  {th('byOther', 'Agendadas por outra pessoa')}
                   {th('minutes', 'Horas')}
                 </tr>
               </thead>
@@ -273,12 +279,13 @@ export function UsageReport({ profiles }: { profiles: Profile[] }) {
                     <td className="num">{l.rooms}</td>
                     <td className="num">{l.specialists}</td>
                     <td className="num strong">{l.total}</td>
+                    <td className="num muted">{l.byOther || '—'}</td>
                     <td className="num muted">{l.minutes ? formatDuration(l.minutes) : '—'}</td>
                   </tr>
                 ))}
                 {sorted.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="muted report-empty">
+                    <td colSpan={6} className="muted report-empty">
                       {loading ? 'Carregando…' : 'Nenhuma reunião agendada nesse período.'}
                     </td>
                   </tr>
@@ -291,6 +298,7 @@ export function UsageReport({ profiles }: { profiles: Profile[] }) {
                     <td className="num">{totals.rooms}</td>
                     <td className="num">{totals.specialists}</td>
                     <td className="num">{totals.total}</td>
+                    <td className="num">{totals.byOther || '—'}</td>
                     <td className="num">{totals.minutes ? formatDuration(totals.minutes) : '—'}</td>
                   </tr>
                 </tfoot>
@@ -302,11 +310,12 @@ export function UsageReport({ profiles }: { profiles: Profile[] }) {
             {zeroCount > 0 && (
               <label className="check small">
                 <input type="checkbox" checked={showZero} onChange={(e) => setShowZero(e.target.checked)} />
-                Mostrar quem não agendou ({zeroCount})
+                Mostrar quem não teve reunião ({zeroCount})
               </label>
             )}
             <p className="muted small" style={{ margin: 0 }}>
-              Conta pela data da reunião, inclusive as já marcadas para frente no período. Sala reservada junto com o especialista conta só
+              Conta para o dono da agenda, mesmo quando outra pessoa agendou (vale para o que foi marcado a partir de 16/12/2026; antes disso,
+              conta para quem agendou). Conta pela data da reunião, inclusive as já marcadas para frente no período. Sala reservada junto com o especialista conta só
               em Especialistas. Reservas canceladas não entram, porque o cancelamento apaga a reserva.
             </p>
           </div>

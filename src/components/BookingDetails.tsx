@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import type { Booking, Room, Settings } from '../lib/types'
+import type { Booking, Profile, Room, Settings } from '../lib/types'
 import { longDate, minutesToLabel, utcToZoned } from '../lib/time'
 import { cancelBooking } from '../lib/bookings'
 import { Modal } from './ui'
+import { bookedByOther } from './OwnerSelect'
 
 interface Props {
   booking: Booking
   rooms: Room[]
+  people: Profile[]
   settings: Settings
   meId: string
   isAdmin: boolean
@@ -17,7 +19,7 @@ interface Props {
   onCancelled: (message: string) => void
 }
 
-export function BookingDetails({ booking, rooms, settings, meId, isAdmin, onClose, onInvite, onEdit, onCancelled }: Props) {
+export function BookingDetails({ booking, rooms, people, settings, meId, isAdmin, onClose, onInvite, onEdit, onCancelled }: Props) {
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -37,6 +39,7 @@ export function BookingDetails({ booking, rooms, settings, meId, isAdmin, onClos
   const s = utcToZoned(new Date(booking.starts_at), tz)
   const e = utcToZoned(new Date(booking.ends_at), tz)
   const mine = booking.user_id === meId
+  const bookedBy = bookedByOther(booking, people)
   const canCancel = (mine || isAdmin) && new Date(booking.ends_at) > new Date()
   const room = rooms.find((r) => r.id === booking.room_id)?.name ?? '—'
 
@@ -66,7 +69,7 @@ export function BookingDetails({ booking, rooms, settings, meId, isAdmin, onClos
             {canCancel && (
               <button className="btn btn-danger" onClick={() => setConfirming(true)}>Cancelar reserva</button>
             )}
-            {mine && new Date(booking.ends_at) > new Date() && (
+            {canCancel && (
               <>
                 <button className="btn" onClick={onEdit}>Editar</button>
                 <button className="btn" onClick={onInvite}>Convite</button>
@@ -84,8 +87,14 @@ export function BookingDetails({ booking, rooms, settings, meId, isAdmin, onClos
         <dd>{longDate(s.ymd)}</dd>
         <dt>Horário</dt>
         <dd>{minutesToLabel(s.minutes)} às {minutesToLabel(e.minutes)}</dd>
-        <dt>Reservado por</dt>
+        <dt>Agenda de</dt>
         <dd>{mine ? `Você (${booking.profiles?.full_name ?? ''})` : booking.profiles?.full_name ?? '—'}</dd>
+        {bookedBy && (
+          <>
+            <dt>Agendado por</dt>
+            <dd>{bookedBy}</dd>
+          </>
+        )}
       </dl>
       {linked && (
         <p className="small muted" style={{ margin: 0 }}>
