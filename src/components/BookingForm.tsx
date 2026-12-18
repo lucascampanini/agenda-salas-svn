@@ -42,6 +42,8 @@ export function BookingForm({ rooms, settings, meId, initial, knownBookings, peo
   const [subject, setSubject] = useState(editing?.subject ?? '')
   // sala reservada junto com especialista: o horário fica travado (só muda sala e assunto)
   const [lockTime, setLockTime] = useState(false)
+  // reunião em andamento: data e início ficam travados, mas o fim pode mudar (prolongar)
+  const started = !!editing && new Date(editing.starts_at).getTime() <= Date.now()
 
   useEffect(() => {
     if (!editing) return
@@ -91,6 +93,16 @@ export function BookingForm({ rooms, settings, meId, initial, knownBookings, peo
     if (!ownerId) return 'Escolha de quem é a agenda.'
     if (timeUnchanged) {
       // só assunto/sala: vale até para reunião em andamento
+      if (!subject.trim()) return 'Informe o assunto da reunião.'
+      return clashMessage()
+    }
+    if (editing && started) {
+      if (start === null || zonedToUtc(day, start, tz).getTime() !== new Date(editing.starts_at).getTime()) {
+        return 'A reunião já começou: dá para mudar só o horário de fim.'
+      }
+      if (end === null) return 'Informe o horário de fim (ex.: 09:45).'
+      if (end > close) return `Horário fora do funcionamento (das ${minutesToLabel(open)} às ${minutesToLabel(close)}).`
+      if (end <= utcToZoned(new Date(), tz).minutes) return 'O novo fim precisa ser depois do horário atual.'
       if (!subject.trim()) return 'Informe o assunto da reunião.'
       return clashMessage()
     }
@@ -209,7 +221,7 @@ export function BookingForm({ rooms, settings, meId, initial, knownBookings, peo
             value={day}
             min={todayYmd(tz)}
             onChange={(e) => setDay(e.target.value)}
-            disabled={lockTime}
+            disabled={lockTime || started}
             required
           />
         </label>
@@ -225,7 +237,7 @@ export function BookingForm({ rooms, settings, meId, initial, knownBookings, peo
               list="start-options"
               value={startText}
               onChange={(e) => changeStart(e.target.value)}
-              disabled={lockTime}
+              disabled={lockTime || started}
               required
             />
             <datalist id="start-options">
@@ -259,6 +271,11 @@ export function BookingForm({ rooms, settings, meId, initial, knownBookings, peo
           <p className="small muted" style={{ margin: '-6px 0 0' }}>
             Sala reservada junto com um especialista: aqui dá para trocar a sala e o assunto. Para mudar o horário, cancele e agende de novo
             na aba Especialistas.
+          </p>
+        ) : started ? (
+          <p className="small muted" style={{ margin: '-6px 0 0' }}>
+            A reunião já começou: dá para mudar o horário de fim (prolongar ou encerrar antes), a sala e o assunto.
+            {start !== null && end !== null && end > start && ` Duração: ${formatDuration(end - start)}.`}
           </p>
         ) : (
         <p className="small muted" style={{ margin: '-6px 0 0' }}>

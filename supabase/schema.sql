@@ -110,6 +110,7 @@ declare
   local_s  timestamp;
   local_e  timestamp;
   step_sec integer;
+  running  boolean := false;
 begin
   select * into s from public.settings where id;
 
@@ -128,7 +129,20 @@ begin
   local_e  := new.ends_at   at time zone s.timezone;
   step_sec := s.booking_step_minutes * 60;
 
-  if new.starts_at <= now() then
+  -- Reunião em andamento: o início não muda, mas o fim pode (prolongar ou
+  -- encerrar antes). Valem as demais regras: horário de funcionamento e,
+  -- pela bookings_no_overlap, a sala precisa estar livre no trecho a mais.
+  if tg_op = 'UPDATE' then
+    running := old.starts_at <= now() and old.ends_at > now() and new.starts_at = old.starts_at;
+  end if;
+
+  if running then
+    if new.ends_at <= now() then
+      raise exception 'O novo fim precisa ser depois do horário atual.';
+    end if;
+  elsif tg_op = 'UPDATE' and old.starts_at <= now() then
+    raise exception 'A reunião já começou: dá para mudar só o horário de fim.';
+  elsif new.starts_at <= now() then
     raise exception 'Não é possível reservar um horário que já passou.';
   end if;
 
